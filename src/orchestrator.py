@@ -1,0 +1,144 @@
+"""Member 1 - Conversation loop: parse -> route -> (memory) -> execute -> reply.
+
+Depends only on the contracts, so Member 2/3/4 modules plug in without changes:
+
+    memory.get_state()                      -> FilterState         (Member 3)
+    memory.preview(plan)                    -> FilterState         (pure: state AFTER plan, nothing stored)
+    memory.commit(state, plan, result)      -> None                (store state only if result.status == "ok",
+                                                                    always record the turn in history)
+    executor.execute(plan, state)           -> ExecutionResult     (Member 2, never raises for user mistakes)
+    explainer.explain(result, plan, state)  -> str                 (Member 4; optional, built-in fallback here)
+
+Turn routing
+    unsupported plan            -> refused, executor NOT called
+    filter / reset_filters      -> state-only turn; if an analysis ran before, re-run it under the new
+                                   filters ("Now only West" re-runs "top 5 sub-categories by profit")
+    group_agg / top_k / describe-> analytic turn; remembered as the "last analysis"
+"""
+import copy
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+from .contracts import ExecutionResult, FilterState, QueryPlan
+
+ANALYTIC_OPS = ("group_agg", "top_k", "describe")
+STATE_OPS = ("filter", "reset_filters")
+
+
+@dataclass
+class TurnResponse:
+    turn: int
+    user_text: str
+    route: str                      # "analytic" | "state_only" | "refused" | "error"
+    plan: QueryPlan
+    executed_plan: Optional[QueryPlan]
+    state: FilterState              # state after this turn
+    result: ExecutionResult
+    reply: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"turn": self.turn, "user_text": self.user_text, "route": self.route,
+                "plan": self.plan.to_dict(), "state": self.state.to_dict(),
+                "result": self.result.to_dict(), "reply": self.reply}
+
+
+def default_reply(result: ExecutionResult, plan: QueryPlan, state: FilterState, max_rows: int = 5) -> str:
+    """Plain-text fallback used until Member 4's Explainer is wired in."""
+    ctx = "Active filters: {}.".format(state.describe())
+    if result.status == "blocked":
+        return "Sorry, I can't do that: {} {}".format(result.reason or "request not allowed.", ctx)
+    if result.status == "error":
+        return "I couldn't complete that: {} {}".format(result.reason or "unknown problem.", ctx)
+    lines = [str(result.summary.get("explanation", "Done."))]
+    for row in result.records[:max_rows]:
+        lines.append("  " + ", ".join("{}: {}".format(k, v) for k, v in row.items()))
+    if len(result.records) > max_rows:
+        lines.append("  ... {} more rows".format(len(result.records) - max_rows))
+    lines.append(ctx)
+    return "\n".join(lines)
+
+
+class Orchestrator:
+    def __init__(self, parser, memory, executor, explainer=None) -> None:
+        self.parser, self.memory, self.executor, self.explainer = parser, memory, executor, explainer
+        self.last_analysis = None  # type: Optional[QueryPlan]
+        self.history = []          # type: List[TurnResponse]
+
+    # --------------------------------------------------------------------- API
+    def handle_turn(self, user_text: str) -> TurnResponse:
+        turn = len(self.history) + 1
+        state = self.memory.get_state()
+        plan = self.parser.parse(user_text, state)
+
+        if plan.operation == "unsupported":
+            result = ExecutionResult("blocked", state.filters.copy(), reason=plan.refusal_reason)
+            return self._finish(turn, user_text, "refused", plan, None, state, result, commit=False)
+
+        proposed = self.memory.preview(plan)
+        route, exec_plan = "analytic", plan
+        if plan.operation in STATE_OPS:
+            route = "state_only"
+            if self.last_analysis is not None:         # re-run the previous analysis under new filters
+                exec_plan = self._rerun_plan(plan)
+
+        result = self._safe_execute(exec_plan, proposed)
+        if not result.ok:
+            route = "error"
+        if plan.operation in ANALYTIC_OPS and result.ok:
+            self.last_analysis = plan
+        return self._finish(turn, user_text, route, plan, exec_plan, proposed, result, commit=True)
+
+    def transcript(self) -> str:
+        """Human-readable log of the session (use as evidence for the report)."""
+        out = []
+        for r in self.history:
+            out.append("--- Turn {} [{}] ---\nUser: {}\nPlan: {}\nBot: {}\n".format(
+                r.turn, r.route, r.user_text, _short_plan(r.plan), r.reply))
+        return "\n".join(out)
+
+    def reset_session(self) -> None:
+        self.last_analysis = None
+        self.history = []
+
+    # ---------------------------------------------------------------- internals
+    def _rerun_plan(self, state_plan: QueryPlan) -> QueryPlan:
+        rerun = copy.deepcopy(self.last_analysis)
+        rerun.raw_text = state_plan.raw_text
+        return rerun
+
+    def _safe_execute(self, plan: QueryPlan, state: FilterState) -> ExecutionResult:
+        try:
+            result = self.executor.execute(plan, state)
+        except Exception:                               # executor must not crash the chat loop
+            return ExecutionResult("error", dict(state.filters),
+                                   reason="Something went wrong while running that analysis. Please rephrase.")
+        if not isinstance(result, ExecutionResult):
+            return ExecutionResult("error", dict(state.filters), reason="Executor returned an invalid result.")
+        return result
+
+    def _finish(self, turn, user_text, route, plan, exec_plan, state, result, commit) -> TurnResponse:
+        if commit:
+            self.memory.commit(state, plan, result)
+            state = self.memory.get_state()             # the state memory really kept
+        if self.explainer is not None:
+            reply = self.explainer.explain(result, exec_plan or plan, state)
+        else:
+            reply = default_reply(result, exec_plan or plan, state)
+        resp = TurnResponse(turn, user_text, route, plan, exec_plan, state, result, reply)
+        self.history.append(resp)
+        return resp
+
+
+def _short_plan(p: QueryPlan) -> str:
+    bits = [p.operation]
+    if p.metric:
+        bits.append("{}({})".format(p.aggregation, p.metric))
+    if p.target_columns:
+        bits.append("by " + "/".join(p.target_columns))
+    if p.k:
+        bits.append("k={} {}".format(p.k, p.sort_direction))
+    if p.filters:
+        bits.append("+filters " + ", ".join("{}={}".format(f.column, f.value) for f in p.filters))
+    if p.remove_filters:
+        bits.append("-filters " + ", ".join(p.remove_filters))
+    return " ".join(bits)
