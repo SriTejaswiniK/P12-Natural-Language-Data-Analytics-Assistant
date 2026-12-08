@@ -1,12 +1,13 @@
-"""Member 1 - Intent parser: user text -> QueryPlan (never code).
+"""
+Intent Parser
 
-Rule-based by default (deterministic, testable offline). An optional `llm_fn`
-(prompt -> JSON string) can be plugged in; its output is strictly validated by
+Rule-based by default. An optional `llm_fn` (prompt -> JSON string) can be plugged in; its output is strictly validated by
 QueryPlan.from_dict and silently falls back to the rules if it is invalid.
 
 The parser does NOT check that a filter value really exists or that a column is
-allowed to be grouped - that is the executor's allowlist job (Member 2). The
-parser only refuses what is clearly unsafe or not understood ('unsupported').
+allowed to be grouped - that is the executor's allowlist job. The parser 
+only refuses what is clearly unsafe or not understood ('unsupported').
+
 """
 import json
 import re
@@ -38,8 +39,8 @@ COLUMN_SYNONYMS = [
     (r"(?:ship(?:ping)? modes?)", "Ship Mode"),
     (r"years?", "Year"),
     (r"months?", "Month"),
-    (r"products?", "Product Name"),     # not allowlisted -> executor will block (by design)
-    (r"customers?", "Customer Name"),   # not allowlisted -> executor will block (by design)
+    (r"products?", "Product Name"),     # not allowlisted -> executor will block
+    (r"customers?", "Customer Name"),   # not allowlisted -> executor will block
 ]
 METRIC_SYNONYMS = [
     (r"sales|revenue|turnover", "Sales"),

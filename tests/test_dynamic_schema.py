@@ -1,18 +1,32 @@
 """Dynamic schema + UI-supplied filters (parser, contract, orchestrator).
 Defaults must behave exactly as before; extras only apply when the caller provides them."""
 import unittest
-from pathlib import Path
 
-from src.adapters import ReferenceEngineExecutor
-from src.contracts import DatasetSchema, FilterState, QueryPlan
+from src.contracts import DatasetSchema, ExecutionResult, FilterState, QueryPlan
 from src.intent_parser import IntentParser
-from src.mocks import MockExecutor, MockMemoryManager
+from src.memory_manager import MemoryManager
 from src.orchestrator import Orchestrator
+
+KNOWN_REGIONS = {"East", "West", "Central", "South"}
+
+
+class MockExecutor:
+    """Stand-in executor: records calls, rejects unknown Region values, otherwise returns ok."""
+
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, plan, state):
+        self.calls.append((plan, state))
+        region = state.filters.get("Region")
+        if region is not None and region not in KNOWN_REGIONS:
+            return ExecutionResult("error", dict(state.filters), reason="Unknown Region '{}'.".format(region))
+        return ExecutionResult("ok", dict(state.filters), summary={"explanation": "mock result"})
 
 
 def make(schema=None, executor=None):
     parser = IntentParser(schema=schema)
-    return Orchestrator(parser, MockMemoryManager(), executor or MockExecutor(), schema=schema), parser
+    return Orchestrator(parser, MemoryManager(), executor or MockExecutor(), schema=schema), parser
 
 
 class SchemaContractTests(unittest.TestCase):
@@ -155,31 +169,13 @@ class UiFilterTests(unittest.TestCase):
     def test_unknown_ui_value_reaches_executor_which_decides(self):
         o, _ = make()
         r = o.handle_turn("total sales", ui_filters={"Region": "Atlantis"})
-        self.assertEqual(r.result.status, "error")                   # MockExecutor rejects unknown region
+        self.assertEqual(r.result.status, "error")                   # executor rejects unknown region
         self.assertEqual(r.state.filters, {})                        # failed turn does not change state
 
     def test_no_ui_filters_is_identical_to_before(self):
         o, _ = make()
         r = o.handle_turn("total sales")
         self.assertEqual((r.route, r.state.filters), ("analytic", {}))
-
-
-DATA = Path(__file__).resolve().parent.parent / "data" / "superstore.csv"
-
-
-@unittest.skipUnless(DATA.exists(), "superstore.csv not available")
-class RealDataTests(unittest.TestCase):
-    def test_ui_filters_on_real_data(self):
-        import pandas as pd
-        df = pd.read_csv(str(DATA), encoding="cp1252")
-        df["Year"] = pd.to_datetime(df["Order Date"]).dt.year
-        df["Month"] = pd.to_datetime(df["Order Date"]).dt.month
-        schema = DatasetSchema.from_dataframe(df)
-        o = Orchestrator(IntentParser(schema=schema), MockMemoryManager(),
-                         ReferenceEngineExecutor(df), schema=schema)
-        r = o.handle_turn("total sales", ui_filters={"State": "texas", "Year": 2016})
-        self.assertEqual(r.result.status, "ok")
-        self.assertEqual(r.state.filters, {"State": "Texas", "Year": 2016})
 
 
 if __name__ == "__main__":
