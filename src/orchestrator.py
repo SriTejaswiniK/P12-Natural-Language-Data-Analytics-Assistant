@@ -9,7 +9,7 @@ import copy
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from .contracts import ExecutionResult, FilterState, QueryPlan
+from .contracts import DatasetSchema, ExecutionResult, FilterCondition, FilterState, QueryPlan
 
 ANALYTIC_OPS = ("group_agg", "top_k", "describe")
 STATE_OPS = ("filter", "reset_filters")
@@ -49,17 +49,19 @@ def default_reply(result: ExecutionResult, plan: QueryPlan, state: FilterState, 
 
 
 class Orchestrator:
-    def __init__(self, parser, memory, executor, explainer=None, session_store=None, session_id=None) -> None:
+    def __init__(self, parser, memory, executor, explainer=None, session_store=None, session_id=None,
+                 schema: Optional[DatasetSchema] = None) -> None:
         self.parser = parser
         self.memory = memory
         self.executor = executor
         self.explainer = explainer
+        self.schema = schema or getattr(parser, "schema", None) or DatasetSchema()
 
         self.session_store = session_store
         self.session_id = session_id
 
-        self.last_analysis = None
-        self.history = []
+        self.last_analysis = None  # type: Optional[QueryPlan]
+        self.history = []          # type: List[TurnResponse]
 
         # Track turns across application restarts.
         self.turn_count = 0
@@ -79,12 +81,39 @@ class Orchestrator:
                 self.memory.state = saved_state
                 self.turn_count = len(session["history"])
 
-
     # --------------------------------------------------------------------- API
-    def handle_turn(self, user_text: str) -> TurnResponse:
-        turn = self.turn_count + 1        
+    def set_schema(self, schema: DatasetSchema) -> None:
+        """Swap the allowed columns/metrics/values at runtime (e.g. the UI loaded another dataset)."""
+        self.schema = schema
+        if hasattr(self.parser, "set_schema"):
+            self.parser.set_schema(schema)
+
+    def handle_turn(self, user_text: str, ui_filters: Optional[Any] = None) -> TurnResponse:
+        """One conversation turn.
+
+        ui_filters (optional) are filters chosen in the UI instead of typed, e.g. {"Region": "West"} or
+        [{"column": "Region", "value": "West"}]. They are checked against the schema, then treated like a
+        filter typed this turn (kept in memory afterwards). A value of None removes that filter.
+        Send them only when the widget CHANGES: they are re-applied on every turn they are sent, so
+        sending the same dict each turn would undo a typed 'remove the region filter'.
+        With empty text, the turn is a pure filter update. Unsafe or not-understood text is still refused.
+        """
+        turn = self.turn_count + 1
         state = self.memory.get_state()
-        plan = self.parser.parse(user_text, state)
+        ui_conds, ui_removes, ui_error = self._resolve_ui_filters(ui_filters)
+        if ui_error:
+            plan = QueryPlan(operation="unsupported", refusal_reason=ui_error, raw_text=user_text or "")
+            result = ExecutionResult("blocked", state.filters.copy(), reason=ui_error)
+            return self._finish(turn, user_text, "refused", plan, None, state, result, commit=False)
+
+        if (ui_conds or ui_removes) and not (user_text or "").strip():
+            plan = QueryPlan(operation="filter", raw_text="[ui filters]")
+        else:
+            plan = self.parser.parse(user_text, state)
+        if plan.operation != "unsupported":
+            typed = {f.column for f in plan.filters}          # a filter typed this turn wins over the UI one
+            plan.filters.extend(c for c in ui_conds if c.column not in typed)
+            plan.remove_filters.extend(c for c in ui_removes if c not in plan.remove_filters)
 
         if plan.operation == "unsupported":
             result = ExecutionResult("blocked", state.filters.copy(), reason=plan.refusal_reason)
@@ -117,6 +146,33 @@ class Orchestrator:
         self.history = []
 
     # ---------------------------------------------------------------- internals
+    def _resolve_ui_filters(self, ui_filters: Optional[Any]):
+        """-> (conditions to add, columns to remove, error message or None). Allowlist check lives here."""
+        if not ui_filters:
+            return [], [], None
+        pairs = []  # type: List[Any]
+        if isinstance(ui_filters, dict):
+            pairs = list(ui_filters.items())
+        elif isinstance(ui_filters, (list, tuple)) and all(
+                isinstance(f, dict) and "column" in f for f in ui_filters):
+            pairs = [(f["column"], f.get("value")) for f in ui_filters]
+        else:
+            return [], [], "UI filters must be a {column: value} dict or a list of {column, value}."
+        conds, removes = [], []  # type: List[FilterCondition], List[str]
+        for raw_col, raw_val in pairs:
+            col = self.schema.canonical_filter_column(raw_col)
+            if col is None:
+                return [], [], "Filter column '{}' is not allowed. Allowed: {}.".format(
+                    raw_col, ", ".join(self.schema.filter_columns))
+            if raw_val is None or str(raw_val).strip() == "":
+                removes.append(col)
+                continue
+            try:
+                conds.append(FilterCondition(col, self.schema.canonical_value(col, raw_val)))
+            except (TypeError, ValueError):
+                return [], [], "Year must be a number, got '{}'.".format(raw_val)
+        return conds, removes, None
+
     def _rerun_plan(self, state_plan: QueryPlan) -> QueryPlan:
         rerun = copy.deepcopy(self.last_analysis)
         rerun.raw_text = state_plan.raw_text
@@ -135,13 +191,12 @@ class Orchestrator:
     def _finish(self, turn, user_text, route, plan, exec_plan, state, result, commit) -> TurnResponse:
         if commit:
             self.memory.commit(state, plan, result)
-            state = self.memory.get_state()
+            state = self.memory.get_state()             # the state memory really kept
         if self.explainer is not None:
             reply = self.explainer.explain(result, exec_plan or plan, state)
         else:
             reply = default_reply(result, exec_plan or plan, state)
         resp = TurnResponse(turn, user_text, route, plan, exec_plan, state, result, reply)
-
         self.history.append(resp)
         self.turn_count = turn
 
