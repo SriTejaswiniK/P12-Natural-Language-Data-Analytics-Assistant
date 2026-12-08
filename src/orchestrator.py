@@ -1,19 +1,9 @@
-"""Member 1 - Conversation loop: parse -> route -> (memory) -> execute -> reply.
+"""
+Orchestrator
 
-Depends only on the contracts, so Member 2/3/4 modules plug in without changes:
-
-    memory.get_state()                      -> FilterState         (Member 3)
-    memory.preview(plan)                    -> FilterState         (pure: state AFTER plan, nothing stored)
-    memory.commit(state, plan, result)      -> None                (store state only if result.status == "ok",
-                                                                    always record the turn in history)
-    executor.execute(plan, state)           -> ExecutionResult     (Member 2, never raises for user mistakes)
-    explainer.explain(result, plan, state)  -> str                 (Member 4; optional, built-in fallback here)
-
-Turn routing
-    unsupported plan            -> refused, executor NOT called
-    filter / reset_filters      -> state-only turn; if an analysis ran before, re-run it under the new
-                                   filters ("Now only West" re-runs "top 5 sub-categories by profit")
-    group_agg / top_k / describe-> analytic turn; remembered as the "last analysis"
+Conversation loop: parse request -> route -> (memory) -> execute -> reply.
+It handles unsupported requests, reruns the previous analysis when filters
+change, and provides transcript and session-reset helpers.
 """
 import copy
 from dataclasses import dataclass, field
@@ -43,7 +33,7 @@ class TurnResponse:
 
 
 def default_reply(result: ExecutionResult, plan: QueryPlan, state: FilterState, max_rows: int = 5) -> str:
-    """Plain-text fallback used until Member 4's Explainer is wired in."""
+    """Plain-text fallback used until Explainer is wired in."""
     ctx = "Active filters: {}.".format(state.describe())
     if result.status == "blocked":
         return "Sorry, I can't do that: {} {}".format(result.reason or "request not allowed.", ctx)
@@ -59,14 +49,40 @@ def default_reply(result: ExecutionResult, plan: QueryPlan, state: FilterState, 
 
 
 class Orchestrator:
-    def __init__(self, parser, memory, executor, explainer=None) -> None:
-        self.parser, self.memory, self.executor, self.explainer = parser, memory, executor, explainer
-        self.last_analysis = None  # type: Optional[QueryPlan]
-        self.history = []          # type: List[TurnResponse]
+    def __init__(self, parser, memory, executor, explainer=None, session_store=None, session_id=None) -> None:
+        self.parser = parser
+        self.memory = memory
+        self.executor = executor
+        self.explainer = explainer
+
+        self.session_store = session_store
+        self.session_id = session_id
+
+        self.last_analysis = None
+        self.history = []
+
+        # Track turns across application restarts.
+        self.turn_count = 0
+
+        # Create or restore a persistent session.
+        if self.session_store is not None:
+
+            if self.session_id is None:
+                self.session_id = self.session_store.create_session()
+
+            session = self.session_store.get_session(self.session_id)
+
+            if session is None:
+                self.session_store.create_session(self.session_id)
+            else:
+                saved_state = FilterState.from_dict(session["filter_state"])
+                self.memory.state = saved_state
+                self.turn_count = len(session["history"])
+
 
     # --------------------------------------------------------------------- API
     def handle_turn(self, user_text: str) -> TurnResponse:
-        turn = len(self.history) + 1
+        turn = self.turn_count + 1        
         state = self.memory.get_state()
         plan = self.parser.parse(user_text, state)
 
@@ -119,13 +135,28 @@ class Orchestrator:
     def _finish(self, turn, user_text, route, plan, exec_plan, state, result, commit) -> TurnResponse:
         if commit:
             self.memory.commit(state, plan, result)
-            state = self.memory.get_state()             # the state memory really kept
+            state = self.memory.get_state()
         if self.explainer is not None:
             reply = self.explainer.explain(result, exec_plan or plan, state)
         else:
             reply = default_reply(result, exec_plan or plan, state)
         resp = TurnResponse(turn, user_text, route, plan, exec_plan, state, result, reply)
+
         self.history.append(resp)
+        self.turn_count = turn
+
+        # Persist conversation state and history.
+        if self.session_store is not None:
+            self.session_store.save_session(self.session_id, state)
+
+            self.session_store.add_turn(
+                session_id=self.session_id,
+                user_query=user_text,
+                assistant_response=reply,
+                query_plan=plan,
+                execution_result=result
+            )
+
         return resp
 
 
