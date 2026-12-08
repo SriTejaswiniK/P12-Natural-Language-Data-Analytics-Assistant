@@ -1,30 +1,21 @@
-"""
-Intent Parser
+"""Member 1 - Intent parser: user text -> QueryPlan (never code).
 
-Rule-based by default. An optional `llm_fn` (prompt -> JSON string) can be plugged in; its output is strictly validated by
+Rule-based by default (deterministic, testable offline). An optional `llm_fn`
+(prompt -> JSON string) can be plugged in; its output is strictly validated by
 QueryPlan.from_dict and silently falls back to the rules if it is invalid.
 
 The parser does NOT check that a filter value really exists or that a column is
-allowed to be grouped - that is the executor's allowlist job. The parser 
-only refuses what is clearly unsafe or not understood ('unsupported').
-
+allowed to be grouped - that is the executor's allowlist job (Member 2). The
+parser only refuses what is clearly unsafe or not understood ('unsupported').
 """
 import json
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from .contracts import FilterCondition, FilterState, METRICS, QueryPlan
+from .contracts import (DEFAULT_VOCAB, DatasetSchema, FilterCondition, FilterState,  # noqa: F401
+                        METRICS, QueryPlan)
 
-# ----- Vocabulary (Superstore) ------------------------------------------------
-DEFAULT_VOCAB = {
-    "Region": ["East", "West", "Central", "South"],
-    "Category": ["Furniture", "Office Supplies", "Technology"],
-    "Segment": ["Consumer", "Corporate", "Home Office"],
-    "Ship Mode": ["Same Day", "First Class", "Second Class", "Standard Class"],
-    "Sub-Category": ["Accessories", "Appliances", "Art", "Binders", "Bookcases", "Chairs",
-                     "Copiers", "Envelopes", "Fasteners", "Furnishings", "Labels", "Machines",
-                     "Paper", "Phones", "Storage", "Supplies", "Tables"],
-}
+# ----- Vocabulary (Superstore defaults live in contracts.DEFAULT_VOCAB) ----------
 
 
 def vocab_from_dataframe(df, extra_columns=("State",)) -> Dict[str, List[str]]:
@@ -47,8 +38,8 @@ COLUMN_SYNONYMS = [
     (r"(?:ship(?:ping)? modes?)", "Ship Mode"),
     (r"years?", "Year"),
     (r"months?", "Month"),
-    (r"products?", "Product Name"),     # not allowlisted -> executor will block 
-    (r"customers?", "Customer Name"),   # not allowlisted -> executor will block
+    (r"products?", "Product Name"),     # not allowlisted -> executor will block (by design)
+    (r"customers?", "Customer Name"),   # not allowlisted -> executor will block (by design)
 ]
 METRIC_SYNONYMS = [
     (r"sales|revenue|turnover", "Sales"),
@@ -56,6 +47,16 @@ METRIC_SYNONYMS = [
     (r"quantit(?:y|ies)|units|volume|items sold", "Quantity"),
     (r"discounts?", "Discount"),
 ]
+
+
+def _name_pattern(name: str) -> str:
+    """Regex for a column/metric name: 'Postal Code' -> postal[- ]?codes?, 'Country' -> countr(?:y|ies)."""
+    words = [re.escape(w) for w in re.split(r"[\s_\-]+", name.lower()) if w]
+    last = words[-1]
+    words[-1] = (last[:-1] + "(?:y|ies)") if last.endswith("y") else last + "s?"
+    return r"[- ]?".join(words)
+
+
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
                 "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 
@@ -81,9 +82,29 @@ YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
 
 class IntentParser:
     def __init__(self, vocab: Optional[Dict[str, List[str]]] = None,
-                 llm_fn: Optional[Callable[[str], str]] = None) -> None:
-        self.vocab = vocab or DEFAULT_VOCAB
+                 llm_fn: Optional[Callable[[str], str]] = None,
+                 schema: Optional[DatasetSchema] = None) -> None:
+        """`schema` (preferred) or the older `vocab` argument. With neither, the Superstore defaults apply."""
         self.llm_fn = llm_fn
+        if schema is None:
+            schema = DatasetSchema() if vocab is None else DatasetSchema(vocab=vocab)
+        self.set_schema(schema)
+
+    def set_schema(self, schema: DatasetSchema) -> None:
+        """(Re)configure the parser, e.g. when the UI supplies extra columns/values/metrics.
+
+        Synonyms for columns and metrics that are NOT in the built-in tables are generated from their
+        names, so 'profit by country' works once 'Country' is in schema.group_by.
+        """
+        self.schema = schema
+        self.vocab = schema.vocab
+        known_cols = {c for _, c in COLUMN_SYNONYMS}
+        self.column_synonyms = list(COLUMN_SYNONYMS) + [
+            (_name_pattern(c), c) for c in dict.fromkeys(schema.group_by + schema.filter_columns)
+            if c not in known_cols]
+        known_metrics = {m for _, m in METRIC_SYNONYMS}
+        self.metric_synonyms = list(METRIC_SYNONYMS) + [
+            (_name_pattern(m), m) for m in schema.metrics if m not in known_metrics]
 
     # ------------------------------------------------------------------ public
     def parse(self, text: str, state: Optional[FilterState] = None) -> QueryPlan:
@@ -109,8 +130,11 @@ class IntentParser:
         return (
             "Convert the user message into ONE JSON QueryPlan. Reply with JSON only.\n"
             'Keys: operation (filter|group_agg|top_k|describe|reset_filters|unsupported), '
-            "target_columns (list), filters (list of {column,value}), remove_filters (list), "
-            "metric (Sales|Profit|Quantity|Discount|null), aggregation (sum|mean|count|max|min), "
+            "target_columns (list, one of: " + ", ".join(self.schema.group_by) + "), "
+            "filters (list of {column,value}; columns: " + ", ".join(self.schema.filter_columns) + "), "
+            "remove_filters (list), "
+            "metric (" + "|".join(self.schema.metrics) + "|null), "
+            "aggregation (" + "|".join(self.schema.aggregations) + "), "
             "sort_direction (asc|desc), k (int|null), refusal_reason (str|null).\n"
             "Never output code. Unsafe or unrelated requests -> operation 'unsupported'.\n"
             "Active filters: " + json.dumps(state.filters) + "\nUser: " + text)
@@ -121,7 +145,7 @@ class IntentParser:
             out = self.llm_fn(self.build_llm_prompt(raw, state))  # type: ignore[misc]
             data = json.loads(out[out.index("{"): out.rindex("}") + 1])
             data["raw_text"] = raw
-            return QueryPlan.from_dict(data)
+            return QueryPlan.from_dict(data, self.schema)
         except Exception:  # invalid / unavailable LLM -> deterministic fallback
             return None
 
@@ -150,12 +174,10 @@ class IntentParser:
             found.append((m.start(), m.end(), "Year", int(m.group(1))))
         return sorted(found)
 
-    @staticmethod
-    def _find_columns(t: str, values: List[Tuple[int, int, str, Any]]) -> List[Tuple[int, int, str]]:
+    def _find_columns(self, t: str, values: List[Tuple[int, int, str, Any]]) -> List[Tuple[int, int, str]]:
         """Column nouns mentioned in text. A noun right after its own value ('West region') is dropped."""
-        found: List[Tuple[int, int, str]] = []
-        taken: List[Tuple[int, int]] = []
-        for pattern, col in COLUMN_SYNONYMS:
+        found, taken = [], []  # type: List[Tuple[int, int, str]], List[Tuple[int, int]]
+        for pattern, col in self.column_synonyms:
             for m in re.finditer(r"\b" + pattern + r"\b", t):
                 if any(m.start() < e and m.end() > s for s, e in taken):
                     continue
@@ -200,7 +222,7 @@ class IntentParser:
         plan.filters = [FilterCondition(c, v) for c, v in seen.items()]
 
         # 3. metric / aggregation -----------------------------------------------------
-        metric = self._first(METRIC_SYNONYMS, t)
+        metric = self._first(self.metric_synonyms, t)
         agg = "sum"
         for name, pattern in AGG_PATTERNS:
             if re.search(pattern, t):
