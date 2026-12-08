@@ -1,12 +1,10 @@
-"""Day-0 contract lock: the three schemas every member codes against.
+"""
+Contracts
 
-    FilterState      -> owned by Member 3 (memory), read by Member 2 (executor)
-    QueryPlan        -> produced by Member 1 (intent parser), consumed by 2 and 3
-    ExecutionResult  -> produced by Member 2 (executor), consumed by 1 and 4
+Defines the shared dataclasses — FilterState, QueryPlan, and ExecutionResult.
+It also defines their allowed operation and status values and provides 
+dictionary serialization for logging and JSON storage.
 
-Do NOT rename fields without telling the whole group. Plain dataclasses +
-to_dict()/from_dict() so they can be logged, stored as JSON and mocked easily.
-Compatible with Python 3.8+.
 """
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, List, Optional
