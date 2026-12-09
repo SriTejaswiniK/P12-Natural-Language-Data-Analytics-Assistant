@@ -1,12 +1,15 @@
 
-ALLOWED_OPERATIONS = {
-    "filter",
-    "group_agg",
-    "top_k",
-    "describe",
-    "reset_filters",
-    "unsupported"
-}
+from .contracts import OPERATIONS, AGGREGATIONS, SORT_DIRECTIONS
+
+# Use shared contracts as the single source of truth.
+ALLOWED_OPERATIONS = set(OPERATIONS)
+
+ALLOWED_AGGREGATIONS = set(AGGREGATIONS)
+
+ALLOWED_SORT_DIRECTIONS = set(SORT_DIRECTIONS)
+
+# Phase I supports equality filters only, as specified in contracts.py.
+ALLOWED_OPERATORS = {"=="}
 
 ALLOWED_COLUMNS = {
     "Row ID", "Order ID", "Order Date", "Ship Date",
@@ -16,12 +19,6 @@ ALLOWED_COLUMNS = {
     "Category", "Sub-Category", "Product Name",
     "Sales", "Quantity", "Discount", "Profit",
     "Year", "Month"
-}
-
-ALLOWED_OPERATORS = {"=="}
-
-ALLOWED_AGGREGATIONS = {
-    "sum", "mean", "count", "max", "min"
 }
 
 
@@ -39,3 +36,7 @@ def validate_operator(operator):
 
 def validate_aggregation(aggregation):
     return aggregation in ALLOWED_AGGREGATIONS
+
+
+def validate_sort_direction(direction):
+    return direction in ALLOWED_SORT_DIRECTIONS
