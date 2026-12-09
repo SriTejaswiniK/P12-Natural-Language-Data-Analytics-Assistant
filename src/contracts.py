@@ -26,6 +26,90 @@ STATUSES = ["ok", "error", "blocked"]
 #  error    valid request but failed (no rows, unknown filter value, bad k ...)
 #  blocked  request violates the allowlist (unknown column/operation, unsafe)
 
+# ----- Dataset schema (dynamic part) --------------------------------------------
+# The constants below are only the DEFAULTS (Superstore). A UI / caller can extend
+# them at runtime with DatasetSchema.extended(...) or DatasetSchema.from_dataframe(...).
+DEFAULT_VOCAB = {
+    "Region": ["East", "West", "Central", "South"],
+    "Category": ["Furniture", "Office Supplies", "Technology"],
+    "Segment": ["Consumer", "Corporate", "Home Office"],
+    "Ship Mode": ["Same Day", "First Class", "Second Class", "Standard Class"],
+    "Sub-Category": ["Accessories", "Appliances", "Art", "Binders", "Bookcases", "Chairs",
+                     "Copiers", "Envelopes", "Fasteners", "Furnishings", "Labels", "Machines",
+                     "Paper", "Phones", "Storage", "Supplies", "Tables"],
+}
+DEFAULT_GROUP_BY = ["Region", "State", "City", "Category", "Sub-Category",
+                    "Segment", "Ship Mode", "Year", "Month"]
+DEFAULT_FILTER_COLUMNS = ["Region", "State", "City", "Category", "Sub-Category",
+                          "Segment", "Ship Mode", "Year"]
+
+
+def _merge_unique(base: List[str], extra: Optional[List[str]]) -> List[str]:
+    return list(base) + [x for x in (extra or []) if x not in base]
+
+
+@dataclass
+class DatasetSchema:
+    """What the app may analyse. Defaults == the original hard-coded Superstore lists.
+
+    metrics         numeric columns that can be aggregated
+    group_by        columns usable as group-by / top-k target
+    filter_columns  columns usable in filters (equality only, see FilterCondition)
+    vocab           column -> known values; lets the text parser spot "West" or "Texas"
+    """
+    metrics: List[str] = field(default_factory=lambda: list(METRICS))
+    aggregations: List[str] = field(default_factory=lambda: list(AGGREGATIONS))
+    group_by: List[str] = field(default_factory=lambda: list(DEFAULT_GROUP_BY))
+    filter_columns: List[str] = field(default_factory=lambda: list(DEFAULT_FILTER_COLUMNS))
+    vocab: Dict[str, List[Any]] = field(
+        default_factory=lambda: {k: list(v) for k, v in DEFAULT_VOCAB.items()})
+
+    def extended(self, metrics: Optional[List[str]] = None, group_by: Optional[List[str]] = None,
+                 filter_columns: Optional[List[str]] = None,
+                 vocab: Optional[Dict[str, List[Any]]] = None) -> "DatasetSchema":
+        """New schema = this one + extras. A column given a vocab becomes filterable."""
+        new_vocab = {k: list(v) for k, v in self.vocab.items()}
+        for col, values in (vocab or {}).items():
+            new_vocab[col] = list(values)
+        filters = _merge_unique(_merge_unique(self.filter_columns, filter_columns), list(vocab or {}))
+        return DatasetSchema(_merge_unique(self.metrics, metrics), list(self.aggregations),
+                             _merge_unique(self.group_by, group_by), filters, new_vocab)
+
+    @classmethod
+    def from_dataframe(cls, df: Any, vocab_columns: Any = ("State",)) -> "DatasetSchema":
+        """Defaults + value lists read from the data (e.g. State). Add "City" to vocab_columns if wanted."""
+        found = {c: sorted(str(v) for v in df[c].dropna().unique())
+                 for c in vocab_columns if c in df.columns}
+        return cls().extended(vocab=found)
+
+    def canonical_filter_column(self, column: Any) -> Optional[str]:
+        """Case-insensitive match against filter_columns; None if the column is not allowed."""
+        for c in self.filter_columns:
+            if c.lower() == str(column).strip().lower():
+                return c
+        return None
+
+    def canonical_value(self, column: str, value: Any) -> Any:
+        """Fix the case of a known value ('west' -> 'West'). Unknown values pass through unchanged:
+        whether a value really exists in the data is the executor's job. Year must be an int."""
+        if column == "Year":
+            return int(value)                                  # ValueError if not numeric
+        for known in self.vocab.get(column, []):
+            if str(known).lower() == str(value).strip().lower():
+                return known
+        return value
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "DatasetSchema":
+        base = cls()
+        return cls(list(d.get("metrics", base.metrics)), list(d.get("aggregations", base.aggregations)),
+                   list(d.get("group_by", base.group_by)),
+                   list(d.get("filter_columns", base.filter_columns)),
+                   {k: list(v) for k, v in d.get("vocab", base.vocab).items()})
+
 
 # ----- FilterState ------------------------------------------------------------
 @dataclass
@@ -82,16 +166,19 @@ class QueryPlan:
         return d
 
     @classmethod
-    def from_dict(cls, d: Dict[str, Any]) -> "QueryPlan":
-        """Validating constructor (used for LLM output). Raises ValueError if invalid."""
+    def from_dict(cls, d: Dict[str, Any], schema: Optional["DatasetSchema"] = None) -> "QueryPlan":
+        """Validating constructor (used for LLM output). Raises ValueError if invalid.
+        `schema` (optional) supplies the allowed metrics/aggregations; default = the module lists."""
+        metrics = schema.metrics if schema else METRICS
+        aggregations = schema.aggregations if schema else AGGREGATIONS
         op = d.get("operation")
         if op not in OPERATIONS:
             raise ValueError("invalid operation: {!r}".format(op))
         metric = d.get("metric")
-        if metric is not None and metric not in METRICS:
+        if metric is not None and metric not in metrics:
             raise ValueError("invalid metric: {!r}".format(metric))
         agg = d.get("aggregation", "sum")
-        if agg not in AGGREGATIONS:
+        if agg not in aggregations:
             raise ValueError("invalid aggregation: {!r}".format(agg))
         direction = d.get("sort_direction", "desc")
         if direction not in SORT_DIRECTIONS:
