@@ -1,6 +1,6 @@
 # P12: Natural-Language Data Analytics Assistant
 
-A read-only conversational data analytics assistant built over the **Superstore** dataset (`data/sample.csv`), designed for **BITS Pilani — Conversational AI (Assignment 1)**.
+A read-only conversational data analytics assistant built over the **Superstore** dataset (`data/sample.csv`), designed for **BITS Pilani — Conversational AI (Assignment 1 | Phase 1)**.
 
 It translates natural-language analytical questions into **allowlisted, read-only pandas operations** while maintaining **multi-turn conversational filter context** across turns and sessions.
 
@@ -58,7 +58,7 @@ P12-Natural-Language-Data-Analytics-Assistant/
 ### 1. Clone and create a virtual environment
 
 ```bash
-git clone <repository-url>
+git clone git@github.com:SriTejaswiniK/P12-Natural-Language-Data-Analytics-Assistant.git
 cd P12-Natural-Language-Data-Analytics-Assistant
 python -m venv .venv
 ```
