@@ -114,7 +114,7 @@ pytest -v
 
 ## Team Ownership
 
-| Member ID     | Name                   | Primary Module Ownership                   |
+| Member ID     | Name                   | Primary Module Ownership                   | Files                                                 |
 | :------------ | :--------------------- | :----------------------------------------- | ----------------------------------------------------- |
 | `2025ab05271` | Dharmendra Prasad      | Query Parsing & Conversation Orchestration | `contracts.py`, `intent_parser.py`, `orchestrator.py` |
 | `2025ab05316` | Gurram Asritha Rudrani | Allowlisted Read-Only Execution            | `allowlist.py`, `executor.py`                         |
