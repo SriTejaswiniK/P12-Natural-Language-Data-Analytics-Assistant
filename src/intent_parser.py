@@ -79,7 +79,16 @@ DESCRIBE_RE = re.compile(r"\b(describe|overview|what can you|what (?:columns|dat
 AGG_PATTERNS = [("mean", r"\b(average|avg|mean)\b"), ("count", r"\b(count|how many|number of)\b"),
                 ("max", r"\b(maximum|max)\b"), ("min", r"\b(minimum|min)\b"), ("sum", r"\b(total|sum)\b")]
 YEAR_RE = re.compile(r"\b((?:19|20)\d{2})\b")
-
+COMPARISON_RE = re.compile(
+    r"\b(?:greater|more|less|fewer|higher|lower|bigger|smaller) than\b"
+    r"|\b(?:above|below|at least|at most)\b|\b(?:over|under) \d|[<>]=?")
+UNKNOWN_VALUE_RE = re.compile(r"\b(?:in|for|from|only)\s+(?:the\s+)?([a-z][a-z\-]*(?:\s+[a-z][a-z\-]*)?)")
+FILLER_WORDS = {"by", "per", "and", "or", "of", "vs", "versus", "a", "an", "each", "every", "all", "total",
+                "overall", "the", "this", "that", "year", "years", "month", "months", "time", "data",
+                "dataset", "sales", "revenue", "profit", "profits", "quantity", "discount", "discounts",
+                "units", "region", "regions", "state", "states", "city", "cities", "category",
+                "categories", "sub-category", "sub-categories", "segment", "segments", "order",
+                "orders", "customer", "customers", "product", "products", "mode", "ship", "shipping"}
 
 class IntentParser:
     def __init__(self, vocab: Optional[Dict[str, List[str]]] = None,
@@ -120,6 +129,9 @@ class IntentParser:
                                      "I only answer read-only analytics questions.")
         if DESTRUCTIVE_RE.search(FILTER_REMOVE_RE.sub(" ", t)):
             return self._refuse(raw, "I can only run read-only analytics; I cannot change or delete data.")
+        if COMPARISON_RE.search(t):
+            return self._refuse(raw, "I only support equality filters (e.g. 'only West'), "
+                                     "not comparisons like 'greater than' or 'below'.")
         if self.llm_fn is not None:
             plan = self._parse_with_llm(raw, state)
             if plan is not None:
@@ -177,7 +189,8 @@ class IntentParser:
 
     def _find_columns(self, t: str, values: List[Tuple[int, int, str, Any]]) -> List[Tuple[int, int, str]]:
         """Column nouns mentioned in text. A noun right after its own value ('West region') is dropped."""
-        found, taken = [], []  # type: List[Tuple[int, int, str]], List[Tuple[int, int]]
+        found: List[Tuple[int, int, str]] = []
+        taken: List[Tuple[int, int]] = []
         for pattern, col in self.column_synonyms:
             for m in re.finditer(r"\b" + pattern + r"\b", t):
                 if any(m.start() < e and m.end() > s for s, e in taken):
@@ -215,12 +228,31 @@ class IntentParser:
         if RESET_ONLY_RE.search(t):
             plan.operation = "reset_filters"
             return plan
-
-        # 2. filters mentioned this turn (first value per column wins) -----------------
-        seen = {}  # type: Dict[str, Any]
+        
+        # 1b. a word after in/for/from/only that we do not know -> refuse, never ignore it
+        known = set(FILLER_WORDS)
+        for vals in self.vocab.values():
+            for v in vals:
+                known.update(str(v).lower().replace("-", " ").split())
+                known.add(str(v).lower())
+        for m in UNKNOWN_VALUE_RE.finditer(t):
+            unknown = [w for w in m.group(1).split() if w not in known]
+            if unknown:
+                return self._refuse(raw, "I don't recognise '{}'. Known regions: {}; categories: {}; segments: {}."
+                                    .format(unknown[0], ", ".join(self.vocab.get("Region", [])),
+                                            ", ".join(self.vocab.get("Category", [])),
+                                            ", ".join(self.vocab.get("Segment", []))))
+        
+        # 2. filters mentioned this turn (two different values for one column -> refuse) ----
+        by_col = {}  # type: Dict[str, List[Any]]
         for _, _, col, val in values:
-            seen.setdefault(col, val)
-        plan.filters = [FilterCondition(c, v) for c, v in seen.items()]
+            by_col.setdefault(col, []).append(val)
+        clash = [c for c, vs in by_col.items() if len(set(vs)) > 1]
+        if clash:
+            plan.refusal_reason = ("I can only filter one {} at a time. Ask for each separately, "
+                                   "e.g. 'only West' and then 'only East'.".format(clash[0]))
+            return plan
+        plan.filters = [FilterCondition(c, vs[0]) for c, vs in by_col.items()]
 
         # 3. metric / aggregation -----------------------------------------------------
         metric = self._first(self.metric_synonyms, t)
@@ -229,9 +261,18 @@ class IntentParser:
             if re.search(pattern, t):
                 agg = name
                 break
+        distinct = None
+        
+        if agg == "count":                       # "how many orders" = distinct Order IDs, not rows
+            if re.search(r"\borders?\b", t):
+                distinct = "Order ID"
+            elif re.search(r"\bcustomers?\b", t):
+                distinct = "Customer ID"
+        if distinct:
+            agg, metric = "nunique", distinct
         plan.aggregation = agg
 
-        # 4. operation -----------------------------------------------------------------
+        # 4. operation
         topk = TOPK_RE.search(t)
         by_pos = self._by_position(t)
         if topk:
