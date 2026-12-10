@@ -1,4 +1,5 @@
-"""Allowlisted, read-only Pandas execution engine for P12."""
+
+"""Safe Pandas executor for the P12 project."""
 
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -35,7 +36,7 @@ SAFE_DISPLAY_COLUMNS = [
 
 
 class SafeDataframeExecutor:
-    """Execute structured query plans against a DataFrame safely."""
+    """Execute query plans on a DataFrame safely."""
 
     def __init__(
         self,
@@ -58,9 +59,7 @@ class SafeDataframeExecutor:
         self.schema = schema or DatasetSchema()
         self.max_records = max_records
 
-    # ---------------------------------------------------------
-    # DATASET PREPARATION
-    # ---------------------------------------------------------
+    # Prepare the dataset
 
     @staticmethod
     def _prepare_dataframe(df: pd.DataFrame) -> pd.DataFrame:
@@ -91,9 +90,7 @@ class SafeDataframeExecutor:
 
         self.schema = schema
 
-    # ---------------------------------------------------------
-    # FILTER COLUMN VALIDATION
-    # ---------------------------------------------------------
+    # Check filter columns
 
     def _canonical_filter_column(self, column: Any) -> str:
 
@@ -113,9 +110,7 @@ class SafeDataframeExecutor:
 
         return canonical
 
-    # ---------------------------------------------------------
-    # FILTER VALUE TYPE VALIDATION
-    # ---------------------------------------------------------
+    # Check filter values
 
     @staticmethod
     def _coerce_filter_value(
@@ -129,7 +124,7 @@ class SafeDataframeExecutor:
                 "Filter value cannot be empty for column: {}".format(column)
             )
 
-        # Date validation
+        # Check date values
         if pd.api.types.is_datetime64_any_dtype(series):
 
             converted = pd.to_datetime(value, errors="coerce")
@@ -141,7 +136,7 @@ class SafeDataframeExecutor:
 
             return converted
 
-        # Boolean validation
+        # Check boolean values
         if pd.api.types.is_bool_dtype(series):
 
             if not isinstance(value, bool):
@@ -151,7 +146,7 @@ class SafeDataframeExecutor:
 
             return value
 
-        # Numeric validation
+        # Check numeric values
         if pd.api.types.is_numeric_dtype(series):
 
             if isinstance(value, bool):
@@ -168,7 +163,7 @@ class SafeDataframeExecutor:
 
             return converted
 
-        # Text validation
+        # Check text values
         if not isinstance(value, str):
             raise ValueError(
                 "Invalid text value for column: {}".format(column)
@@ -176,9 +171,7 @@ class SafeDataframeExecutor:
 
         return value
 
-    # ---------------------------------------------------------
-    # APPLY FILTER CONDITION
-    # ---------------------------------------------------------
+    # Apply the filter condition
 
     def _apply_condition(
         self,
@@ -217,9 +210,7 @@ class SafeDataframeExecutor:
 
         return data.loc[data[column] == converted].copy()
 
-    # ---------------------------------------------------------
-    # APPLY MEMORY FILTERS
-    # ---------------------------------------------------------
+    # Apply saved filters
 
     def _apply_state_filters(
         self,
@@ -240,9 +231,7 @@ class SafeDataframeExecutor:
 
         return data
 
-    # ---------------------------------------------------------
-    # SAFE RECORD CONVERSION
-    # ---------------------------------------------------------
+    # Convert results into clean records
 
     @staticmethod
     def _clean_records(
@@ -276,9 +265,7 @@ class SafeDataframeExecutor:
 
         return clean
 
-    # ---------------------------------------------------------
-    # MAIN EXECUTION FUNCTION
-    # ---------------------------------------------------------
+    # Run the query
 
     def execute(
         self,
@@ -292,7 +279,7 @@ class SafeDataframeExecutor:
 
             operation = getattr(plan, "operation", None)
 
-            # Validate operation
+            # Check the operation
             if not validate_operation(operation):
 
                 return ExecutionResult(
@@ -312,10 +299,7 @@ class SafeDataframeExecutor:
                     )
                 )
 
-            # Validate filter operators before converting to state.
-            # This prevents != and other unsupported operators being
-            # silently treated as equality filters.
-
+            # Check filter operators
             plan_filters = getattr(plan, "filters", []) or []
 
             for condition in plan_filters:
@@ -336,7 +320,7 @@ class SafeDataframeExecutor:
                         "Invalid comparison operator; only == is supported."
                     )
 
-            # Get proposed memory state
+            # Get the current filter state
             if state is not None:
 
                 if not isinstance(state, FilterState):
@@ -360,7 +344,7 @@ class SafeDataframeExecutor:
 
                     applied[column] = value
 
-            # Reset filters
+            # Clear filters
             if operation == "reset_filters":
                 applied = {}
 
@@ -369,9 +353,7 @@ class SafeDataframeExecutor:
 
             rows_in_scope = int(len(filtered))
 
-            # -------------------------------------------------
-            # FILTER OPERATION
-            # -------------------------------------------------
+            # Handle filter requests
 
             if operation in ("filter", "reset_filters"):
 
@@ -415,9 +397,7 @@ class SafeDataframeExecutor:
                     self._clean_records(filtered[columns], limit)
                 )
 
-            # -------------------------------------------------
-            # DATASET DESCRIPTION
-            # -------------------------------------------------
+            # Show dataset summary
 
             if operation == "describe":
 
@@ -494,9 +474,7 @@ class SafeDataframeExecutor:
                     self._clean_records(desc)
                 )
 
-            # -------------------------------------------------
-            # GROUP AGGREGATION AND TOP K
-            # -------------------------------------------------
+            # Handle grouping and top results
 
             if operation in ("group_agg", "top_k"):
 
@@ -506,8 +484,9 @@ class SafeDataframeExecutor:
                     getattr(plan, "aggregation", None) or "sum"
                 )
 
-                # Metric validation
-                
+
+                # Check the metric
+
                 if (
                     metric not in self.schema.metrics
                     or metric not in filtered.columns
@@ -525,7 +504,7 @@ class SafeDataframeExecutor:
                         )
                     )
 
-                # Aggregation validation
+                # Check the aggregation
                 if (
                     not validate_aggregation(aggregation)
                     or aggregation not in self.schema.aggregations
@@ -561,7 +540,7 @@ class SafeDataframeExecutor:
                     getattr(plan, "target_columns", []) or []
                 )
 
-                # Overall aggregation without grouping
+                # Calculate the result without grouping
                 if not group_columns:
 
                     value = getattr(filtered[metric], aggregation)()
@@ -596,7 +575,7 @@ class SafeDataframeExecutor:
                         [{label: scalar}]
                     )
 
-                # Group-by validation
+                # Check group-by columns
                 for column in group_columns:
 
                     if (
@@ -612,7 +591,7 @@ class SafeDataframeExecutor:
                             )
                         )
 
-                # Perform aggregation
+                # Calculate grouped results
                 grouped = (
                     filtered.groupby(
                         group_columns,
@@ -622,7 +601,7 @@ class SafeDataframeExecutor:
                     .agg(aggregation)
                 )
 
-                # Sort validation
+                # Check sorting direction
                 direction = getattr(
                     plan,
                     "sort_direction",
@@ -643,7 +622,7 @@ class SafeDataframeExecutor:
                         ascending=(direction == "asc")
                     )
 
-                # Top K validation
+                # Check the top K value
                 if operation == "top_k":
 
                     k = getattr(plan, "k", None)
@@ -720,9 +699,7 @@ class SafeDataframeExecutor:
             )
 
 
-# =============================================================
-# BACKWARD COMPATIBILITY FOR MEMBER 2 TESTS
-# =============================================================
+# Keep the old Member 2 test behavior
 
 class SafeExecutor(SafeDataframeExecutor):
     """Backward-compatible path-based executor."""
@@ -757,9 +734,7 @@ class SafeExecutor(SafeDataframeExecutor):
 
         result = super().execute(plan, filter_state)
 
-        # Preserve original Member 2 test expectations.
-        # Invalid columns and allowlist violations return errors.
-
+        # Return errors for invalid columns
         if result.status == "blocked" and result.reason:
 
             reason = result.reason.lower()
