@@ -144,6 +144,7 @@ class Orchestrator:
     def reset_session(self) -> None:
         self.last_analysis = None
         self.history = []
+        self.turn_count = 0
 
     # ---------------------------------------------------------------- internals
     def _resolve_ui_filters(self, ui_filters: Optional[Any]):
@@ -158,7 +159,8 @@ class Orchestrator:
             pairs = [(f["column"], f.get("value")) for f in ui_filters]
         else:
             return [], [], "UI filters must be a {column: value} dict or a list of {column, value}."
-        conds, removes = [], []  # type: List[FilterCondition], List[str]
+        conds = []  # type: List[FilterCondition]
+        removes = []  # type: List[str]
         for raw_col, raw_val in pairs:
             col = self.schema.canonical_filter_column(raw_col)
             if col is None:

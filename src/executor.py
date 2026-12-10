@@ -14,15 +14,9 @@ from .allowlist import (
     validate_sort_direction,
 )
 
-from .contracts import (
-    DatasetSchema,
-    ExecutionResult,
-    FilterCondition,
-    FilterState,
-    QueryPlan,
-)
+from .contracts import DatasetSchema, ExecutionResult, FilterCondition, FilterState, QueryPlan
 
-
+DISTINCT_TARGETS = {"Order ID", "Customer ID"}
 SAFE_DISPLAY_COLUMNS = [
     "Order ID",
     "Order Date",
@@ -513,6 +507,7 @@ class SafeDataframeExecutor:
                 )
 
                 # Metric validation
+                
                 if (
                     metric not in self.schema.metrics
                     or metric not in filtered.columns
@@ -569,22 +564,19 @@ class SafeDataframeExecutor:
                 # Overall aggregation without grouping
                 if not group_columns:
 
-                    value = getattr(
-                        filtered[metric],
-                        aggregation
-                    )()
+                    value = getattr(filtered[metric], aggregation)()
 
                     scalar = (
                         int(value)
-                        if aggregation == "count"
+                        if aggregation in ("count", "nunique")                        
                         else round(float(value), 2)
                     )
 
-                    label = "{} {}".format(
-                        aggregation.capitalize(),
-                        metric
-                    )
-
+                    if aggregation == "nunique":
+                        label = "Distinct {}".format(metric)
+                    else:
+                        label = "{} {}".format(aggregation.capitalize(), metric)          
+                        
                     return ExecutionResult(
                         "ok",
                         applied,
@@ -642,11 +634,14 @@ class SafeDataframeExecutor:
                     raise ValueError(
                         "Sort direction must be asc or desc."
                     )
-
-                grouped = grouped.sort_values(
-                    metric,
-                    ascending=(direction == "asc")
-                )
+                
+                if operation == "group_agg" and set(group_columns) <= {"Year", "Month"}:
+                    grouped = grouped.sort_values(group_columns, ascending=True)   # trends: chronological
+                else:
+                    grouped = grouped.sort_values(
+                        metric,
+                        ascending=(direction == "asc")
+                    )
 
                 # Top K validation
                 if operation == "top_k":
@@ -682,7 +677,9 @@ class SafeDataframeExecutor:
 
                 top_text = ""
 
-                if records:
+                is_trend = operation == "group_agg" and set(group_columns) <= {"Year", "Month"}
+
+                if records and not is_trend:
 
                     top_text = " Top row: " + ", ".join(
                         "{}={}".format(key, value)

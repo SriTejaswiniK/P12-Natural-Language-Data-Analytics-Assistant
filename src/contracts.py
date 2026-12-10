@@ -19,7 +19,7 @@ OPERATIONS = ["filter", "group_agg", "top_k", "describe", "reset_filters", "unsu
 #  unsupported    parser refused (unsafe / not understood). Executor is NOT called.
 
 METRICS = ["Sales", "Profit", "Quantity", "Discount"]
-AGGREGATIONS = ["sum", "mean", "count", "max", "min"]
+AGGREGATIONS = ["sum", "mean", "count", "max", "min", "nunique"]
 SORT_DIRECTIONS = ["asc", "desc"]
 STATUSES = ["ok", "error", "blocked"]
 #  ok       executed, result in records/summary

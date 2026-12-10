@@ -23,13 +23,13 @@ def load_superstore_df(csv_path: Path = DATA_PATH) -> pd.DataFrame:
     return pd.read_csv(csv_path, encoding="latin1")
 
 
-def build_orchestrator(csv_path: Path = DATA_PATH, session_path: Optional[Path] = SESSION_PATH) -> Tuple[Orchestrator, pd.DataFrame]:
+def build_orchestrator(csv_path: Path = DATA_PATH, session_path: Optional[Path] = SESSION_PATH, session_id: str = "default") -> Tuple[Orchestrator, pd.DataFrame]:    
     df = load_superstore_df(csv_path)
     schema = DatasetSchema.from_dataframe(df, vocab_columns=("State", "City"))
     parser = IntentParser(schema=schema)
     memory = MemoryManager()
     executor = SafeDataframeExecutor(df=df, schema=schema)
-    explainer = ResultExplainer()
+    explainer = ResultExplainer(schema=schema)
     store = SessionStore(storage_path=session_path) if session_path else None
     orchestrator = Orchestrator(
         parser=parser,
@@ -37,6 +37,7 @@ def build_orchestrator(csv_path: Path = DATA_PATH, session_path: Optional[Path] 
         executor=executor,
         explainer=explainer,
         session_store=store,
+        session_id=session_id,
         schema=schema,
     )
     return orchestrator, df
@@ -81,6 +82,8 @@ def create_gradio_app():
     def on_reset():
         orchestrator.memory.reset_state()
         orchestrator.reset_session()
+        if orchestrator.session_store is not None:
+            orchestrator.session_store.save_session(orchestrator.session_id, orchestrator.memory.get_state())
         return [], orchestrator.memory.get_state().to_dict(), initial_df
 
     with gr.Blocks(title="P12: Natural-Language Data Analytics Assistant") as demo:
