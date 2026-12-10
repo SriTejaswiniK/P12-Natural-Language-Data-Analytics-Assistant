@@ -91,6 +91,12 @@ FILLER_WORDS = {"by", "per", "and", "or", "of", "vs", "versus", "a", "an", "each
                 "orders", "customer", "customers", "product", "products", "mode", "ship", "shipping"}
 
 class IntentParser:
+    """Turns a user message into a QueryPlan.
+
+    Rules decide by default. If an llm_fn is given it is tried first, and its answer is used only
+    when it passes validation. Unsafe or unclear text becomes an 'unsupported' plan.
+    """
+
     def __init__(self, vocab: Optional[Dict[str, List[str]]] = None,
                  llm_fn: Optional[Callable[[str], str]] = None,
                  schema: Optional[DatasetSchema] = None) -> None:
@@ -118,6 +124,7 @@ class IntentParser:
 
     # ------------------------------------------------------------------ public
     def parse(self, text: str, state: Optional[FilterState] = None) -> QueryPlan:
+        """Check order: empty text, unsafe text, destructive text, optional LLM, then the rules."""
         state = state or FilterState()
         raw = text or ""
         t = " ".join(raw.lower().split())
@@ -154,6 +161,7 @@ class IntentParser:
 
     # ----------------------------------------------------------------- internals
     def _parse_with_llm(self, raw: str, state: FilterState) -> Optional[QueryPlan]:
+        """Ask the LLM for a JSON plan; return None if it fails so the rules take over."""
         try:
             out = self.llm_fn(self.build_llm_prompt(raw, state))  # type: ignore[misc]
             data = json.loads(out[out.index("{"): out.rindex("}") + 1])
@@ -164,6 +172,7 @@ class IntentParser:
 
     @staticmethod
     def _refuse(raw: str, reason: str) -> QueryPlan:
+        """Plan that tells the orchestrator not to run anything and to show the reason."""
         return QueryPlan(operation="unsupported", refusal_reason=reason, raw_text=raw)
 
     def _find_values(self, t: str) -> List[Tuple[int, int, str, Any]]:
@@ -204,6 +213,7 @@ class IntentParser:
 
     @staticmethod
     def _first(patterns: List[Tuple[str, str]], t: str) -> Optional[str]:
+        """Label of the pattern that appears earliest in the text, or None."""
         best = None  # type: Optional[Tuple[int, str]]
         for pattern, label in patterns:
             m = re.search(r"\b(?:" + pattern + r")\b", t)
@@ -212,6 +222,11 @@ class IntentParser:
         return best[1] if best else None
 
     def _parse_rules(self, raw: str, t: str) -> QueryPlan:
+        """Rule-based parsing, in this order:
+        1. remove or reset filters, 2. filter values in the text, 3. metric and aggregation,
+        4. operation: top-k, group by, trend, describe, or one overall number,
+        5. filter-only update, otherwise a 'did not understand' refusal.
+        """
         values = self._find_values(t)
         columns = self._find_columns(t, values)
         plan = QueryPlan(operation="unsupported", raw_text=raw)
