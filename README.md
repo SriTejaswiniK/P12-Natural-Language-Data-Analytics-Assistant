@@ -1,6 +1,6 @@
 # P12: Natural-Language Data Analytics Assistant
 
-A read-only conversational data analytics assistant built over the **Superstore** dataset (`data/sample.csv`), designed for **BITS Pilani — Conversational AI (Assignment 1, Phase I)**.
+A read-only conversational data analytics assistant built over the **Superstore** dataset (`data/sample.csv`), designed for **BITS Pilani — Conversational AI (Assignment 1)**.
 
 It translates natural-language analytical questions into **allowlisted, read-only pandas operations (L4)** while maintaining **multi-turn conversational filter context (L5)** across turns and sessions.
 
@@ -109,6 +109,6 @@ pytest -v
 | Member ID | Name | Primary Module Ownership |
 | :--- | :--- | :--- |
 | `2025aa05146` | Sri Tejaswini K | `memory_manager.py`, `session_store.py`, `orchestrator.py`, `app.py` |
-| `2025ab05271` | Dharmendra | `contracts.py`, `intent_parser.py`, dynamic schema extraction |
-| `2025ab05316` | Rudhra (Ashjourney) | `allowlist.py`, `executor.py` |
-| `2025aa05428` | Surendar | `explainer.py`, Gradio UI (`app.py`), `executor.py` integration |
+| `2025ab05271` | Dharmendra Prasad | `contracts.py`, `intent_parser.py`, dynamic schema extraction |
+| `2025ab05316` | Rudhrani Asritha Gurram | `allowlist.py`, `executor.py` |
+| `2025aa05428` | Surendar S| `explainer.py`, Gradio UI (`app.py`), `executor.py` integration |
