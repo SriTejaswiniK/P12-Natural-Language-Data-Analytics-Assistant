@@ -110,5 +110,5 @@ pytest -v
 | :--- | :--- | :--- |
 | `2025aa05146` | Sri Tejaswini K | `memory_manager.py`, `session_store.py`, `orchestrator.py`, `app.py` |
 | `2025ab05271` | Dharmendra Prasad | `contracts.py`, `intent_parser.py`, dynamic schema extraction |
-| `2025ab05316` | Rudhrani Asritha Gurram | `allowlist.py`, `executor.py` |
+| `2025ab05316` | Rudrani Asritha Gurram | `allowlist.py`, `executor.py` |
 | `2025aa05428` | Surendar S| `explainer.py`, Gradio UI (`app.py`), `executor.py` integration |
