@@ -17,6 +17,7 @@ STATE_OPS = ("filter", "reset_filters")
 
 @dataclass
 class TurnResponse:
+    """Everything one turn produced: plan, state after the turn, result and reply text."""
     turn: int
     user_text: str
     route: str                      # "analytic" | "state_only" | "refused" | "error"
@@ -49,6 +50,11 @@ def default_reply(result: ExecutionResult, plan: QueryPlan, state: FilterState, 
 
 
 class Orchestrator:
+    """Runs one conversation: parse, preview memory, execute, commit, explain, save.
+
+    With a session store, the saved filters and turn count are restored when a known session_id is given.
+    """
+
     def __init__(self, parser, memory, executor, explainer=None, session_store=None, session_id=None,
                  schema: Optional[DatasetSchema] = None) -> None:
         self.parser = parser
@@ -142,6 +148,7 @@ class Orchestrator:
         return "\n".join(out)
 
     def reset_session(self) -> None:
+        """Forget the last analysis, history and turn count (the UI reset button)."""
         self.last_analysis = None
         self.history = []
         self.turn_count = 0
@@ -176,11 +183,13 @@ class Orchestrator:
         return conds, removes, None
 
     def _rerun_plan(self, state_plan: QueryPlan) -> QueryPlan:
+        """Copy of the last analysis, so a filter-only turn shows its result under the new filters."""
         rerun = copy.deepcopy(self.last_analysis)
         rerun.raw_text = state_plan.raw_text
         return rerun
 
     def _safe_execute(self, plan: QueryPlan, state: FilterState) -> ExecutionResult:
+        """Run the executor; turn a crash or a wrong return type into an error result."""
         try:
             result = self.executor.execute(plan, state)
         except Exception:                               # executor must not crash the chat loop
@@ -191,6 +200,7 @@ class Orchestrator:
         return result
 
     def _finish(self, turn, user_text, route, plan, exec_plan, state, result, commit) -> TurnResponse:
+        """Commit memory (only when commit is True), build the reply, record the turn, save the session."""
         if commit:
             self.memory.commit(state, plan, result)
             state = self.memory.get_state()             # the state memory really kept

@@ -45,6 +45,7 @@ DEFAULT_FILTER_COLUMNS = ["Region", "State", "City", "Category", "Sub-Category",
 
 
 def _merge_unique(base: List[str], extra: Optional[List[str]]) -> List[str]:
+    """Base list followed by any extra items not already in it (order kept)."""
     return list(base) + [x for x in (extra or []) if x not in base]
 
 
@@ -121,6 +122,7 @@ class FilterState:
     turn_count: int = 0
 
     def copy(self) -> "FilterState":
+        """Independent copy, so a previewed state can change without touching the saved one."""
         return FilterState(dict(self.filters), list(self.group_by), self.sort_direction, self.turn_count)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -132,12 +134,14 @@ class FilterState:
                    d.get("sort_direction", "desc"), int(d.get("turn_count", 0)))
 
     def describe(self) -> str:
+        """Short text for replies, e.g. 'Region=West, Year=2016' or 'no filters'."""
         return ", ".join("{}={}".format(k, v) for k, v in self.filters.items()) or "no filters"
 
 
 # ----- QueryPlan ----------------------------------------------------------------
 @dataclass
 class FilterCondition:
+    """One equality filter, e.g. Region == 'West'."""
     column: str
     value: Any
     op: str = "=="            # only equality is supported in Phase I
@@ -209,6 +213,7 @@ class ExecutionResult:
     reason: Optional[str] = None                            # SAFE message for error/blocked (no stack traces)
 
     def __post_init__(self) -> None:
+        """Reject any status other than ok, error or blocked."""
         if self.status not in STATUSES:
             raise ValueError("invalid status: {!r}".format(self.status))
 
