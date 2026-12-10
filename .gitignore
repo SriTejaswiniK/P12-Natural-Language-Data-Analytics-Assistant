@@ -1,6 +1,12 @@
-__pycache__/
+﻿__pycache__/
 *.py[cod]
 .pytest_cache/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
+data/sessions.json
+data/*.tmp
+.DS_Store
+Thumbs.db
