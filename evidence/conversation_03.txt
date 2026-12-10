@@ -1,0 +1,14 @@
+P12 - Natural-Language Data Analytics Assistant
+Scenario: Top 5 Sub-Categories by Profit
+Dataset: data/sample.csv
+=================================================================
+
+--- Turn 1 [analytic] ---
+User: top 5 sub-categories by profit
+Plan: top_k sum(Profit) by Sub-Category k=5 desc
+Bot: Computed sum(Profit) grouped by Sub-Category across 9,994 rows. Top row: Sub-Category=Copiers, Profit=55617.82. Leading record -> Sub-Category: Copiers, Profit: 55617.82. Active filters: no filters.
+
+
+EXECUTION DETAILS
+-----------------------------------------------------------------
+Turn 1: Query='top 5 sub-categories by profit' | Route=analytic | Status=ok | Reason=None

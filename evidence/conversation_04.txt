@@ -1,0 +1,26 @@
+P12 - Natural-Language Data Analytics Assistant
+Scenario: Filter Memory and Reset
+Dataset: data/sample.csv
+=================================================================
+
+--- Turn 1 [state_only] ---
+User: only West
+Plan: filter +filters Region=West
+Bot: Filtered dataset to 3,203 matching rows. Active filters: Region=West.
+
+--- Turn 2 [analytic] ---
+User: total sales
+Plan: group_agg sum(Sales)
+Bot: Sum Sales across 3,203 rows is 725,457.82. Leading record -> Sum Sales: 725457.82. Active filters: Region=West.
+
+--- Turn 3 [state_only] ---
+User: clear filters
+Plan: reset_filters
+Bot: Sum Sales across 9,994 rows is 2,297,200.86. Leading record -> Sum Sales: 2297200.86. Active filters: no filters.
+
+
+EXECUTION DETAILS
+-----------------------------------------------------------------
+Turn 1: Query='only West' | Route=state_only | Status=ok | Reason=None
+Turn 2: Query='total sales' | Route=analytic | Status=ok | Reason=None
+Turn 3: Query='clear filters' | Route=state_only | Status=ok | Reason=None

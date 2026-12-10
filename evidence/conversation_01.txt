@@ -1,0 +1,14 @@
+P12 - Natural-Language Data Analytics Assistant
+Scenario: Overall Sales Analysis
+Dataset: data/sample.csv
+=================================================================
+
+--- Turn 1 [analytic] ---
+User: total sales
+Plan: group_agg sum(Sales)
+Bot: Sum Sales across 9,994 rows is 2,297,200.86. Leading record -> Sum Sales: 2297200.86. Active filters: no filters.
+
+
+EXECUTION DETAILS
+-----------------------------------------------------------------
+Turn 1: Query='total sales' | Route=analytic | Status=ok | Reason=None

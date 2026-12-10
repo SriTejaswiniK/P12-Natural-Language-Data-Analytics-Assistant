@@ -1,0 +1,14 @@
+P12 - Natural-Language Data Analytics Assistant
+Scenario: Sales by Region
+Dataset: data/sample.csv
+=================================================================
+
+--- Turn 1 [analytic] ---
+User: sales by region
+Plan: group_agg sum(Sales) by Region
+Bot: Computed sum(Sales) grouped by Region across 9,994 rows. Top row: Region=West, Sales=725457.82. Leading record -> Region: West, Sales: 725457.82. Active filters: no filters.
+
+
+EXECUTION DETAILS
+-----------------------------------------------------------------
+Turn 1: Query='sales by region' | Route=analytic | Status=ok | Reason=None
