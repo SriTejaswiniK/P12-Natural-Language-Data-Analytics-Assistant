@@ -47,18 +47,3 @@ flowchart TD
 The user submits a query, which is processed by the Intent Parser. The Memory Manager maintains the filter context. The executor validates the request and performs the required operation on the dataset. The Result Explainer prepares the response for the user.
 
 ```
-
-
-
-\### Step 3: Save
-
-
-
-Press \*\*Ctrl + S\*\* and close Notepad.
-
-
-
-Tell me once saved. Next, we'll create the use-case documentation with at least five scenarios.
-
-
-
