@@ -97,7 +97,7 @@ Open the local URL printed in the terminal (typically `http://127.0.0.1:7860`). 
 ### Run the Automated Test Suite
 
 ```bash
-pytest -v
+python -m pytest -v
 ```
 
 ---
