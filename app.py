@@ -7,7 +7,6 @@ default and falls back cleanly to an interactive terminal CLI if Gradio is
 unavailable.
 """
 
-import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
@@ -23,8 +22,6 @@ from src.session_store import SessionStore
 # Default dataset and JSON session storage paths
 DATA_PATH = Path("data/sample.csv")
 SESSION_PATH = Path("data/sessions.json")
-# Fixed ID so filters/history are restored when the app restarts (override with SESSION_ID env var)
-DEFAULT_SESSION_ID = os.getenv("SESSION_ID", "default")
 
 
 def load_superstore_df(csv_path: Path = DATA_PATH) -> pd.DataFrame:
@@ -42,7 +39,6 @@ def load_superstore_df(csv_path: Path = DATA_PATH) -> pd.DataFrame:
 def build_orchestrator(
     csv_path: Path = DATA_PATH,
     session_path: Optional[Path] = SESSION_PATH,
-    session_id: Optional[str] = DEFAULT_SESSION_ID,
 ) -> Tuple[Orchestrator, pd.DataFrame]:
     """Instantiate all pipeline components and wire them into an Orchestrator."""
     df = load_superstore_df(csv_path)
@@ -63,7 +59,6 @@ def build_orchestrator(
         executor=executor,
         explainer=explainer,
         session_store=store,
-        session_id=session_id,
         schema=schema,
     )
     return orchestrator, df
