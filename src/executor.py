@@ -487,8 +487,12 @@ class SafeDataframeExecutor:
 
                 # Check the metric
 
+                # Distinct counts (nunique) are also allowed on ID columns such as Order ID
+                is_distinct_target = (
+                    aggregation == "nunique" and metric in DISTINCT_TARGETS
+                )
                 if (
-                    metric not in self.schema.metrics
+                    (metric not in self.schema.metrics and not is_distinct_target)
                     or metric not in filtered.columns
                 ):
 
@@ -517,7 +521,7 @@ class SafeDataframeExecutor:
                     )
 
                 if (
-                    aggregation != "count"
+                    aggregation not in ("count", "nunique")
                     and not pd.api.types.is_numeric_dtype(
                         filtered[metric]
                     )
@@ -699,7 +703,7 @@ class SafeDataframeExecutor:
             )
 
 
-# Keep the old Member 2 test behavior
+# Backward-compatible wrapper that loads the dataset from a file path
 
 class SafeExecutor(SafeDataframeExecutor):
     """Backward-compatible path-based executor."""

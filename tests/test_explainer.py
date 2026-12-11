@@ -58,3 +58,31 @@ class TestExplainerIntegratedPipeline(unittest.TestCase):
         self.assertEqual(self.orch.history[-1].route, "refused")
         self.assertEqual(self.orch.history[-1].result.status, "blocked")
         self.assertIn("blocked", hist[-1]["content"].lower())
+
+class TestDistinctCountAndSessionResume(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.session_file = Path(self.tmp.name) / "sessions.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_distinct_order_count_allowed(self):
+        orch, df = build_orchestrator(
+            csv_path=Path("data/sample.csv"), session_path=self.session_file
+        )
+        _, hist, _, _ = handle_chat_turn(orch, df, "How many orders are there?", [])
+        self.assertTrue(orch.history[-1].result.ok)
+        self.assertIn("5,009", hist[-1]["content"])
+
+    def test_default_session_resumes_after_restart(self):
+        orch1, df1 = build_orchestrator(
+            csv_path=Path("data/sample.csv"), session_path=self.session_file
+        )
+        handle_chat_turn(orch1, df1, "Filter orders to West region", [])
+
+        # Simulate an app restart: brand-new orchestrator, same session file, default ID
+        orch2, _ = build_orchestrator(
+            csv_path=Path("data/sample.csv"), session_path=self.session_file
+        )
+        self.assertEqual(orch2.memory.get_state().to_dict()["filters"], {"Region": "West"})
